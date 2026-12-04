@@ -1,10 +1,12 @@
 """Check whether binaries contain native arm64 code, by reading their headers."""
 
 import argparse
+import json
 import os
 import shutil
 import struct
 import sys
+from collections.abc import Iterator
 from importlib.metadata import version
 from pathlib import Path
 
@@ -80,10 +82,14 @@ def printable(text: str) -> str:
     return "".join(char if char.isprintable() else "?" for char in text)
 
 
-def inspect(label: str, path: Path | None, skip_other_files: bool = False) -> int | None:
-    """Print the architectures of one file and return its exit status.
+def failure(path: str, reason: str) -> dict:
+    return {"path": path, "architectures": [], "arm64": None, "error": reason}
 
-    With `skip_other_files`, files that are not binaries return None instead of an error.
+
+def inspect(label: str, path: Path | None, skip_other_files: bool = False) -> Iterator[dict]:
+    """Yield the architectures of one file, or why it could not be inspected.
+
+    With `skip_other_files`, files that are not binaries yield nothing instead of an error.
     """
     try:
         if path is None:
@@ -93,41 +99,45 @@ def inspect(label: str, path: Path | None, skip_other_files: bool = False) -> in
         with path.open("rb") as binary:
             archs = architectures(binary.read(HEADER_BYTES))
     except NotABinary as exc:
-        if skip_other_files:
-            return None
-        print(f"{printable(label)}: {exc}", file=sys.stderr)
-        return 2
+        if not skip_other_files:
+            yield failure(label, str(exc))
+        return
     except OSError as exc:
-        print(f"{printable(label)}: {exc.strerror or exc}", file=sys.stderr)
-        return 2
-    native = not NATIVE.isdisjoint(archs)
-    print(f"{printable(str(path))}: {', '.join(archs)}{'' if native else '  (no arm64)'}")
-    return 0 if native else 1
+        yield failure(label, exc.strerror or str(exc))
+        return
+    yield {
+        "path": str(path),
+        "architectures": archs,
+        "arm64": not NATIVE.isdisjoint(archs),
+        "error": None,
+    }
 
 
-def scan(directory: Path) -> int:
+def scan(directory: Path) -> Iterator[dict]:
     """Inspect every binary under `directory` and skip other files.
 
     Linked folders are never entered, so a scan cannot loop; linked files are checked.
     """
-    status, found = 0, 0
-
-    def unreadable(error: OSError) -> None:
-        nonlocal status
-        print(f"{printable(str(error.filename))}: {error.strerror}", file=sys.stderr)
-        status = 2
-
-    for root, dirs, files in os.walk(directory, onerror=unreadable):
+    found, unreadable = False, []
+    for root, dirs, files in os.walk(directory, onerror=unreadable.append):
         dirs.sort()
         for name in sorted(files):
             path = Path(root, name)
-            if (result := inspect(str(path), path, skip_other_files=True)) is not None:
-                found += 1
-                status = max(status, result)
+            for result in inspect(str(path), path, skip_other_files=True):
+                found = True
+                yield result
+    for error in unreadable:
+        yield failure(str(error.filename), error.strerror or str(error))
     if not found:
-        print(f"{printable(str(directory))}: no Mach-O or ELF binaries found", file=sys.stderr)
-        status = 2
-    return status
+        yield failure(str(directory), "no Mach-O or ELF binaries found")
+
+
+def show(result: dict) -> None:
+    if result["error"]:
+        print(f"{printable(result['path'])}: {result['error']}", file=sys.stderr)
+    else:
+        note = "" if result["arm64"] else "  (no arm64)"
+        print(f"{printable(result['path'])}: {', '.join(result['architectures'])}{note}")
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -140,13 +150,19 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument(
         "binaries", nargs="+", metavar="PATH", help="a binary, command or directory to scan"
     )
+    parser.add_argument("--json", action="store_true", help="print the results as a JSON array")
     parser.add_argument("--version", action="version", version=version("isumitjha-arm64-check"))
     args = parser.parse_args(argv)
-    statuses = []
+    results = []
     for name in args.binaries:
         path = resolve(name)
-        statuses.append(scan(path) if path and os.path.isdir(path) else inspect(name, path) or 0)
-    return max(statuses)
+        for result in scan(path) if path and os.path.isdir(path) else inspect(name, path):
+            results.append(result)
+            if not args.json:
+                show(result)
+    if args.json:
+        print(json.dumps(results, indent=2))
+    return max(2 if result["error"] else 0 if result["arm64"] else 1 for result in results)
 
 
 if __name__ == "__main__":

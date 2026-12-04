@@ -1,3 +1,4 @@
+import json
 import os
 import struct
 
@@ -183,3 +184,62 @@ def test_unreadable_directory_exits_two(tmp_path, capsys):
         assert "Permission denied" in capsys.readouterr().err
     finally:
         locked.chmod(0o755)
+
+
+def test_json_output_lists_every_result_with_the_same_exit_code(tmp_path, capsys):
+    app = tmp_path / "Example.app"
+    app.mkdir()
+    (app / "native").write_bytes(universal((X86_64, 3), (ARM64, 0)))
+    (app / "intel").write_bytes(thin(X86_64))
+    (app / "notes.txt").write_text("hello")
+    (app / "odd\x1b[2Jname").write_bytes(thin(ARM64))
+    script = tmp_path / "script.sh"
+    script.write_text("#!/bin/sh\n")
+
+    assert main(["--json", str(app), str(script)]) == 2
+    captured = capsys.readouterr()
+    assert captured.err == ""
+    assert "\x1b" not in captured.out
+    assert json.loads(captured.out) == [
+        {"path": str(app / "intel"), "architectures": ["x86_64"], "arm64": False, "error": None},
+        {
+            "path": str(app / "native"),
+            "architectures": ["x86_64", "arm64"],
+            "arm64": True,
+            "error": None,
+        },
+        {
+            "path": str(app / "odd\x1b[2Jname"),
+            "architectures": ["arm64"],
+            "arm64": True,
+            "error": None,
+        },
+        {
+            "path": str(script),
+            "architectures": [],
+            "arm64": None,
+            "error": "not a Mach-O or ELF binary",
+        },
+    ]
+
+
+def test_json_output_reports_a_directory_without_binaries(tmp_path, capsys):
+    (tmp_path / "notes.txt").write_text("hello")
+    assert main(["--json", str(tmp_path)]) == 2
+    assert json.loads(capsys.readouterr().out) == [
+        {
+            "path": str(tmp_path),
+            "architectures": [],
+            "arm64": None,
+            "error": "no Mach-O or ELF binaries found",
+        }
+    ]
+
+
+@pytest.mark.parametrize("names", [["native"], ["native", "intel"], ["intel", "missing"]])
+def test_json_and_text_exit_codes_match(tmp_path, monkeypatch, capsys, names):
+    (tmp_path / "native").write_bytes(thin(ARM64))
+    (tmp_path / "intel").write_bytes(thin(X86_64))
+    monkeypatch.chdir(tmp_path)
+    paths = [f"./{name}" for name in names]
+    assert main(["--json", *paths]) == main(paths)

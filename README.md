@@ -44,6 +44,34 @@ $ arm64-check /Applications/Example.app
 /Applications/Example.app/Contents/MacOS/Example: x86_64, arm64
 ```
 
+### JSON output
+
+For scripts and CI, `--json` prints one JSON array with an object per file. Files that could not be inspected are in the array too, so nothing is printed outside it, and the exit codes are the same as in text mode.
+
+```console
+$ arm64-check --json /usr/local/bin/terraform
+[
+  {
+    "path": "/usr/local/bin/terraform",
+    "architectures": [
+      "x86_64"
+    ],
+    "arm64": false,
+    "error": null
+  }
+]
+```
+
+- `path`: the file that was checked; a command name is replaced by where it was found on `PATH`.
+- `architectures`: the architectures in the file; empty when there is an error.
+- `arm64`: `true` when any of them is `arm64` or `arm64e`; `null` when there is an error.
+- `error`: why the file could not be inspected, otherwise `null`.
+
+```sh
+arm64-check --json /Applications/Example.app | jq -r '.[] | select(.arm64 == false) | .path'
+arm64-check --json /usr/local/bin | jq -r '.[] | select(.error) | "\(.path): \(.error)"'
+```
+
 ## How it works
 
 `arm64-check` reads at most the first 4 KiB of each file and decodes:
@@ -68,7 +96,6 @@ See [CONTRIBUTING.md](CONTRIBUTING.md) and [CHANGELOG.md](CHANGELOG.md).
 
 ## Roadmap
 
-- JSON output
 - Report the minimum macOS version from `LC_BUILD_VERSION`
 
 ## License
