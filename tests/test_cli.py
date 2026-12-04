@@ -78,11 +78,9 @@ def test_exit_codes(tmp_path, capsys):
     assert main([str(native), str(intel)]) == 1
     assert main([str(intel), str(script)]) == 2
     assert main([str(tmp_path / "missing")]) == 2
-    assert main([str(tmp_path)]) == 2
     captured = capsys.readouterr()
     assert f"{intel}: x86_64  (no arm64)" in captured.out
     assert "not a Mach-O or ELF binary" in captured.err
-    assert f"{tmp_path}: not a regular file" in captured.err
 
 
 def test_fifo_is_refused_without_blocking(tmp_path):
@@ -121,3 +119,67 @@ def test_control_characters_in_names_are_replaced(tmp_path, capsys):
     assert "\x1b" not in captured.out + captured.err
     assert captured.out == f"{tmp_path / 'odd?[2Jname'}: arm64\n"
     assert f"{tmp_path / 'notes?[2J.txt'}: not a Mach-O or ELF binary" in captured.err
+
+    (tmp_path / "empty\x1b[2J").mkdir()
+    assert main([str(tmp_path), str(tmp_path / "empty\x1b[2J")]) == 2
+    captured = capsys.readouterr()
+    assert "\x1b" not in captured.out + captured.err
+    assert captured.out == f"{tmp_path / 'odd?[2Jname'}: arm64\n"
+    assert f"{tmp_path / 'empty?[2J'}: no Mach-O or ELF binaries found" in captured.err
+
+
+def test_directory_scan_reports_binaries_and_skips_everything_else(tmp_path, capsys):
+    app = tmp_path / "Example.app" / "Contents"
+    (app / "MacOS").mkdir(parents=True)
+    (app / "Frameworks").mkdir()
+    (app / "MacOS" / "Example").write_bytes(universal((X86_64, 3), (ARM64, 0)))
+    (app / "Frameworks" / "libold.dylib").write_bytes(thin(X86_64))
+    (app / "Info.plist").write_text("<plist/>")
+    os.mkfifo(app / "pipe")
+
+    assert main([str(tmp_path)]) == 1
+    captured = capsys.readouterr()
+    assert captured.out.splitlines() == [
+        f"{app / 'Frameworks' / 'libold.dylib'}: x86_64  (no arm64)",
+        f"{app / 'MacOS' / 'Example'}: x86_64, arm64",
+    ]
+    assert captured.err == ""
+
+
+def test_directory_scan_follows_file_links_but_never_enters_linked_folders(tmp_path, capsys):
+    outside = tmp_path / "outside"
+    outside.mkdir()
+    (outside / "intel").write_bytes(thin(X86_64))
+    tree = tmp_path / "tree"
+    tree.mkdir()
+    (tree / "native").write_bytes(thin(ARM64))
+    (tree / "link-to-file").symlink_to(outside / "intel")
+    (tree / "link-to-dir").symlink_to(outside, target_is_directory=True)
+    (tree / "loop").symlink_to(tree, target_is_directory=True)
+
+    # Linked files are checked (that is how Homebrew's bin folder works); linked folders,
+    # including the loop back to `tree`, are not entered.
+    assert main([str(tree)]) == 1
+    assert capsys.readouterr().out.splitlines() == [
+        f"{tree / 'link-to-file'}: x86_64  (no arm64)",
+        f"{tree / 'native'}: arm64",
+    ]
+
+
+def test_directory_without_binaries_is_an_error(tmp_path, capsys):
+    (tmp_path / "notes.txt").write_text("hello")
+    assert main([str(tmp_path)]) == 2
+    assert f"{tmp_path}: no Mach-O or ELF binaries found" in capsys.readouterr().err
+
+
+def test_unreadable_directory_exits_two(tmp_path, capsys):
+    locked = tmp_path / "locked"
+    locked.mkdir()
+    locked.chmod(0)
+    try:
+        if os.access(locked, os.R_OK):
+            pytest.skip("running with permissions that ignore file modes")
+        assert main([str(tmp_path)]) == 2
+        assert "Permission denied" in capsys.readouterr().err
+    finally:
+        locked.chmod(0o755)
