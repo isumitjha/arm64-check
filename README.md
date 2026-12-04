@@ -29,7 +29,7 @@ $ echo $?
 | Exit code | Meaning |
 | --------- | ------- |
 | 0 | Every binary contains arm64 or arm64e code |
-| 1 | At least one binary has no arm64 code |
+| 1 | At least one binary has no arm64 code (or no x86_64 code, with `--universal`) |
 | 2 | A file was missing, unreadable, or not a binary |
 
 A universal binary passes when any of its slices is arm64.
@@ -70,6 +70,24 @@ $ arm64-check --json /usr/local/bin/terraform
 ```sh
 arm64-check --json /Applications/Example.app | jq -r '.[] | select(.arm64 == false) | .path'
 arm64-check --json /usr/local/bin | jq -r '.[] | select(.error) | "\(.path): \(.error)"'
+```
+
+### Universal builds
+
+If you ship universal binaries, `--universal` also requires x86_64 code, so a build that lost its Intel slice fails as well. Point it at the whole app bundle or release folder; it needs no Xcode tools, so it also runs on Linux CI machines:
+
+```console
+$ arm64-check --universal dist/Example.app
+dist/Example.app/Contents/Frameworks/libnew.dylib: arm64  (no x86_64)
+dist/Example.app/Contents/MacOS/Example: x86_64, arm64
+$ echo $?
+1
+```
+
+With `--json` the objects are the same as without `--universal`; only the exit code changes. To list the files without x86_64 code:
+
+```sh
+arm64-check --universal --json dist/Example.app | jq -r '.[] | select(.architectures | index("x86_64") | not) | .path'
 ```
 
 ## How it works
