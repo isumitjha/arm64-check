@@ -7,6 +7,7 @@ Notable changes to this project. The format follows [Keep a Changelog](https://k
 ### Added
 
 - Directories are scanned recursively for binaries; linked files are checked, linked folders are never entered.
+- `--json` prints the results as a JSON array, including files that could not be inspected.
 
 ## [0.1.0]
 
