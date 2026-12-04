@@ -1,6 +1,7 @@
 """Check whether binaries contain native arm64 code, by reading their headers."""
 
 import argparse
+import os
 import shutil
 import struct
 import sys
@@ -79,8 +80,11 @@ def printable(text: str) -> str:
     return "".join(char if char.isprintable() else "?" for char in text)
 
 
-def inspect(label: str, path: Path | None) -> int:
-    """Print the architectures of one file and return its exit status."""
+def inspect(label: str, path: Path | None, skip_other_files: bool = False) -> int | None:
+    """Print the architectures of one file and return its exit status.
+
+    With `skip_other_files`, files that are not binaries return None instead of an error.
+    """
     try:
         if path is None:
             raise NotABinary("no such file or command")
@@ -88,13 +92,42 @@ def inspect(label: str, path: Path | None) -> int:
             raise NotABinary("not a regular file")
         with path.open("rb") as binary:
             archs = architectures(binary.read(HEADER_BYTES))
-    except (OSError, NotABinary) as exc:
-        reason = exc.strerror if isinstance(exc, OSError) and exc.strerror else exc
-        print(f"{printable(label)}: {reason}", file=sys.stderr)
+    except NotABinary as exc:
+        if skip_other_files:
+            return None
+        print(f"{printable(label)}: {exc}", file=sys.stderr)
+        return 2
+    except OSError as exc:
+        print(f"{printable(label)}: {exc.strerror or exc}", file=sys.stderr)
         return 2
     native = not NATIVE.isdisjoint(archs)
     print(f"{printable(str(path))}: {', '.join(archs)}{'' if native else '  (no arm64)'}")
     return 0 if native else 1
+
+
+def scan(directory: Path) -> int:
+    """Inspect every binary under `directory` and skip other files.
+
+    Linked folders are never entered, so a scan cannot loop; linked files are checked.
+    """
+    status, found = 0, 0
+
+    def unreadable(error: OSError) -> None:
+        nonlocal status
+        print(f"{printable(str(error.filename))}: {error.strerror}", file=sys.stderr)
+        status = 2
+
+    for root, dirs, files in os.walk(directory, onerror=unreadable):
+        dirs.sort()
+        for name in sorted(files):
+            path = Path(root, name)
+            if (result := inspect(str(path), path, skip_other_files=True)) is not None:
+                found += 1
+                status = max(status, result)
+    if not found:
+        print(f"{printable(str(directory))}: no Mach-O or ELF binaries found", file=sys.stderr)
+        status = 2
+    return status
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -104,10 +137,16 @@ def main(argv: list[str] | None = None) -> int:
         epilog="Exit status: 0 if every binary has native arm64 code, 1 if any lacks it, "
         "2 if a file could not be inspected.",
     )
-    parser.add_argument("binaries", nargs="+", metavar="BINARY", help="a file path or command")
+    parser.add_argument(
+        "binaries", nargs="+", metavar="PATH", help="a binary, command or directory to scan"
+    )
     parser.add_argument("--version", action="version", version=version("isumitjha-arm64-check"))
     args = parser.parse_args(argv)
-    return max([inspect(name, resolve(name)) for name in args.binaries])
+    statuses = []
+    for name in args.binaries:
+        path = resolve(name)
+        statuses.append(scan(path) if path and os.path.isdir(path) else inspect(name, path) or 0)
+    return max(statuses)
 
 
 if __name__ == "__main__":

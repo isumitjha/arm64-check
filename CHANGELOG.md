@@ -4,6 +4,10 @@ Notable changes to this project. The format follows [Keep a Changelog](https://k
 
 ## [Unreleased]
 
+### Added
+
+- Directories are scanned recursively for binaries; linked files are checked, linked folders are never entered.
+
 ## [0.1.0]
 
 ### Added

@@ -15,7 +15,7 @@ uv tool install git+https://github.com/isumitjha/arm64-check
 
 ## Usage
 
-Pass file paths or command names. As in a shell, a name with a `/` in it is a path and anything else is looked up on `PATH`, so use `./tool` for a file in the current folder:
+Pass file paths, directories or command names. As in a shell, a name with a `/` in it is a path and anything else is looked up on `PATH`, so use `./tool` for a file in the current folder:
 
 ```console
 $ arm64-check ls node /usr/local/bin/terraform
@@ -33,6 +33,16 @@ $ echo $?
 | 2 | A file was missing, unreadable, or not a binary |
 
 A universal binary passes when any of its slices is arm64.
+
+### Scanning a directory
+
+Give a directory, such as an app bundle, to check every binary inside it. Files that are not binaries are skipped, and a directory with no binaries at all is reported as an error. Linked files are checked (Homebrew's `bin` folder is all links), but linked folders are never entered, so a scan cannot loop.
+
+```console
+$ arm64-check /Applications/Example.app
+/Applications/Example.app/Contents/Frameworks/libold.dylib: x86_64  (no arm64)
+/Applications/Example.app/Contents/MacOS/Example: x86_64, arm64
+```
 
 ## How it works
 
@@ -58,7 +68,6 @@ See [CONTRIBUTING.md](CONTRIBUTING.md) and [CHANGELOG.md](CHANGELOG.md).
 
 ## Roadmap
 
-- Scan directories and app bundles
 - JSON output
 - Report the minimum macOS version from `LC_BUILD_VERSION`
 
