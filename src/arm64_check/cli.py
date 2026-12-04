@@ -132,11 +132,20 @@ def scan(directory: Path) -> Iterator[dict]:
         yield failure(str(directory), "no Mach-O or ELF binaries found")
 
 
-def show(result: dict) -> None:
+def missing(result: dict, universal: bool) -> list[str]:
+    """The required architectures a binary lacks: arm64, and with `universal` x86_64 too."""
+    lacking = [] if result["arm64"] else ["arm64"]
+    if universal and "x86_64" not in result["architectures"]:
+        lacking.append("x86_64")
+    return lacking
+
+
+def show(result: dict, universal: bool) -> None:
     if result["error"]:
         print(f"{printable(result['path'])}: {result['error']}", file=sys.stderr)
     else:
-        note = "" if result["arm64"] else "  (no arm64)"
+        lacking = missing(result, universal)
+        note = f"  (no {' or '.join(lacking)})" if lacking else ""
         print(f"{printable(result['path'])}: {', '.join(result['architectures'])}{note}")
 
 
@@ -144,13 +153,16 @@ def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(
         prog="arm64-check",
         description="Report the CPU architectures in each binary without running it.",
-        epilog="Exit status: 0 if every binary has native arm64 code, 1 if any lacks it, "
-        "2 if a file could not be inspected.",
+        epilog="Exit status: 0 if every binary has native arm64 code (and x86_64 code with "
+        "--universal), 1 if any lacks it, 2 if a file could not be inspected.",
     )
     parser.add_argument(
         "binaries", nargs="+", metavar="PATH", help="a binary, command or directory to scan"
     )
     parser.add_argument("--json", action="store_true", help="print the results as a JSON array")
+    parser.add_argument(
+        "--universal", action="store_true", help="also require x86_64 code in every binary"
+    )
     parser.add_argument("--version", action="version", version=version("isumitjha-arm64-check"))
     args = parser.parse_args(argv)
     results = []
@@ -159,10 +171,12 @@ def main(argv: list[str] | None = None) -> int:
         for result in scan(path) if path and os.path.isdir(path) else inspect(name, path):
             results.append(result)
             if not args.json:
-                show(result)
+                show(result, args.universal)
     if args.json:
         print(json.dumps(results, indent=2))
-    return max(2 if result["error"] else 0 if result["arm64"] else 1 for result in results)
+    return max(
+        2 if result["error"] else 1 if missing(result, args.universal) else 0 for result in results
+    )
 
 
 if __name__ == "__main__":

@@ -243,3 +243,24 @@ def test_json_and_text_exit_codes_match(tmp_path, monkeypatch, capsys, names):
     monkeypatch.chdir(tmp_path)
     paths = [f"./{name}" for name in names]
     assert main(["--json", *paths]) == main(paths)
+
+
+def test_universal_requires_x86_64_code_as_well(tmp_path, capsys):
+    build = tmp_path / "dist"
+    build.mkdir()
+    (build / "arm").write_bytes(thin(ARM64))
+    (build / "both").write_bytes(universal((X86_64, 3), (ARM64, 0x80000002)))
+    (build / "intel").write_bytes(thin(X86_64))
+    (build / "ppc").write_bytes(thin(0x12, order=">", magic=0xFEEDFACE))
+
+    assert main(["--universal", str(build / "both")]) == 0
+    assert main([str(build / "arm")]) == 0  # without the flag arm64 alone passes
+    capsys.readouterr()
+    assert main(["--universal", str(build)]) == 1
+    assert capsys.readouterr().out.splitlines() == [
+        f"{build / 'arm'}: arm64  (no x86_64)",
+        f"{build / 'both'}: x86_64, arm64e",
+        f"{build / 'intel'}: x86_64  (no arm64)",
+        f"{build / 'ppc'}: ppc  (no arm64 or x86_64)",
+    ]
+    assert main(["--universal", "--json", str(build / "arm")]) == 1
